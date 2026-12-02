@@ -53,6 +53,18 @@ test('seat by clicking, swap by dragging, and seats are kept per class', async (
   expect(Object.values(seats.c1).sort()).toEqual(['Leo C', 'Maya R']);
 });
 
+test('double-clicking a seated name sends it back to the tray', async ({ page }) => {
+  await openApp(page, seatBoard());
+  await page.click('text=Make rows');
+  await page.click('text=2. Seat students');
+  await page.click('.seat-tray .chip[title="Maya R"]'); await page.locator('.seat-chair').nth(0).click();
+  await expect(page.locator('.seat-tray .chip[title="Maya R"]')).toHaveCount(0);
+  await page.locator('.seat-chair .seat-name[title="Maya R"]').dblclick();
+  await expect(page.locator('.seat-chair .seat-name')).toHaveCount(0);
+  await expect(page.locator('.seat-tray .chip[title="Maya R"]')).toHaveCount(1);
+  expect(Object.values((await stored(page)).screens[0].widgets[0].data.seats.c1 || {})).toEqual([]);
+});
+
 test('a class can be added from the seating chart', async ({ page }) => {
   await openApp(page, seatBoard());
   await page.click('text=Make rows');

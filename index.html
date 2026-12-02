@@ -1582,7 +1582,7 @@ function buildSteps(w,body,tools){
    Furniture is shared by every class. Each class keeps its own seats in D.seats[classId] = {chairId: name}. */
 function buildSeats(w,body,tools,wel){
   const D=w.data;D.items=D.items||[];D.seats=D.seats||{};
-  let step=D.items.length?'seat':'room',pick=null,sel=new Set();
+  let step=D.items.length?'seat':'room',pick=null,sel=new Set(),lastTap=null;
   let qs={rows:4,cols:6,tables:6,per:4};
   const getClass=()=>S.classes.find(c=>c.id===D.classId)||null;
   const seatMap=()=>{const c=getClass();return c?(D.seats[c.id]||(D.seats[c.id]={})):{};};
@@ -1738,7 +1738,13 @@ function buildSeats(w,body,tools,wel){
     const up=ev=>{
       if(ev.pointerId!==pid)return;
       const moved=!!ghost;done();
-      if(!moved){pick=(pick&&pick.name===name)?null:{name,from};draw();return;}
+      if(!moved){
+        /* A quick second click on a seated name sends it back to the tray. Timed here, not with dblclick, because the first click redraws the chair. */
+        const now=Date.now();
+        if(from&&lastTap&&lastTap.name===name&&now-lastTap.t<450){lastTap=null;seat(name,null,from);return;}
+        lastTap={name,t:now};
+        pick=(pick&&pick.name===name)?null:{name,from};draw();return;
+      }
       if(ev.type==='pointercancel')return;
       const t=document.elementFromPoint(ev.clientX,ev.clientY);
       const chair=t&&t.closest('.seat-chair');
@@ -1853,7 +1859,7 @@ function buildSeats(w,body,tools,wel){
         h('button',{class:'btn',type:'button',onclick:()=>openClasses(cls&&cls.id,true)},'+ Add a class'),
         h('button',{class:'btn'+(D.initials?' on':''),type:'button','aria-pressed':String(!!D.initials),onclick:()=>{D.initials=!D.initials;save();draw();}},D.initials?'Show names':'Show initials'),
         clearB);
-      hint.textContent=!chairs.length?'':!cls?'Add a class first, then seat students.':pick?'Now click a chair for '+pick.name+'.':'Drag a name onto a chair, or click a name, then a chair. Drag a name back down here to unseat it.';
+      hint.textContent=!chairs.length?'':!cls?'Add a class first, then seat students.':pick?'Now click a chair for '+pick.name+'.':'Drag a name onto a chair, or click a name, then a chair. Double-click a seated name, or drag it back down here, to unseat it.';
     }
     canvas.replaceChildren(h('div',{class:'seat-front'},'Front of room'),...D.items.map(it=>itemEl(it,m)));
     canvas.classList.toggle('multi',sel.size>1);
