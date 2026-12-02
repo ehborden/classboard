@@ -65,6 +65,31 @@ test('double-clicking a seated name sends it back to the tray', async ({ page })
   expect(Object.values((await stored(page)).screens[0].widgets[0].data.seats.c1 || {})).toEqual([]);
 });
 
+test('mirror and turn swap the room and swap back, keeping seats', async ({ page }) => {
+  await openApp(page, seatBoard());
+  await page.click('text=Make rows');
+  await page.click('text=2. Seat students');
+  await page.click('.seat-tray .chip[title="Maya R"]'); await page.locator('.seat-chair').nth(0).click();
+  const data = async () => (await stored(page)).screens[0].widgets[0].data;
+  const before = (await data()).items[0];
+  const maya = page.locator('.seat-chair .seat-name[title="Maya R"]');
+  const x0 = (await maya.boundingBox()).x;
+  await page.click('text=Mirror left-right');
+  expect((await maya.boundingBox()).x).toBeGreaterThan(x0 + 100);
+  let it = (await data()).items[0];
+  expect(it.x).toBeCloseTo(1 - before.x - before.w); expect(it.y).toBeCloseTo(before.y);
+  await page.click('text=Mirror left-right');
+  await page.click('text=Turn front-to-back');
+  await expect(page.locator('.seat-front.turned')).toHaveCount(1);
+  it = (await data()).items[0];
+  expect(it.x).toBeCloseTo(1 - before.x - before.w); expect(it.y).toBeCloseTo(1 - before.y - before.h);
+  await page.click('text=Turn front-to-back');
+  await expect(page.locator('.seat-front.turned')).toHaveCount(0);
+  const d = await data();
+  expect(d.items[0].x).toBeCloseTo(before.x); expect(d.items[0].y).toBeCloseTo(before.y);
+  expect(d.seats.c1[d.items[0].id]).toBe('Maya R');
+});
+
 test('a class can be added from the seating chart', async ({ page }) => {
   await openApp(page, seatBoard());
   await page.click('text=Make rows');

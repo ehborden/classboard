@@ -388,6 +388,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .seat-canvas{position:relative;flex:1;min-height:0;border:1px solid var(--edge);background:var(--bg);border-radius:10px;container-type:size;overflow:hidden}
 .present .seat-canvas{border-color:transparent}
 .seat-front{position:absolute;left:30%;right:30%;top:0;background:var(--sun);color:var(--on-sun);border-radius:0 0 8px 8px;text-align:center;font:600 max(11px,2.6cqh) var(--font-body);letter-spacing:.09em;text-transform:uppercase;padding:2px 0;pointer-events:none}
+.seat-front.turned{top:auto;bottom:0;border-radius:8px 8px 0 0}
 .seat-item{position:absolute;display:flex;align-items:center;justify-content:center;text-align:center;touch-action:none;user-select:none;-webkit-user-select:none}
 .seat-table{background:var(--mist);border:1px solid var(--line);border-radius:14px;flex-direction:column;gap:4px}
 .seat-chair{background:var(--accent-soft);color:var(--ink);border:1.5px solid var(--accent);border-radius:14px;font-weight:700;font-size:max(12px,min(1.9cqw,3.8cqh));line-height:1.05;padding:3px;overflow:hidden;overflow-wrap:break-word;hyphens:none}
@@ -512,7 +513,7 @@ const TYPES={
   clock:{label:'Clock',desc:'Time and date',w:.22,h:.24,data:()=>({h24:false,sec:false,date:true}),build:buildClock},
   timer:{label:'Timer',desc:'Countdown dial, silent unless you turn on the bell',w:.24,h:.52,data:()=>({dur:300}),build:buildTimer},
   steps:{label:'Task steps',desc:'Up to five steps to check off',w:.40,h:.50,data:()=>({title:'Steps',items:[{id:uid(),txt:'',done:false}]}),build:buildSteps},
-  seats:{label:'Seating chart',desc:'Tables and chairs with names or initials',w:.96,h:.94,data:()=>({classId:S.classes[0]?S.classes[0].id:null,items:[],seats:{},initials:false}),build:buildSeats},
+  seats:{label:'Seating chart',desc:'Tables and chairs with names or initials',w:.96,h:.94,data:()=>({classId:S.classes[0]?S.classes[0].id:null,items:[],seats:{},initials:false,turned:false}),build:buildSeats},
   picker:{label:'Names and groups',desc:'Pick a name, make partners or groups',w:.44,h:.44,data:()=>({classId:S.classes[0]?S.classes[0].id:null,mode:'one',size:3,used:[],result:null}),build:buildPicker},
   text:{label:'Text box',desc:'Instructions, questions, notes',w:.40,h:.36,data:()=>({html:'',fs:28}),build:buildText},
   image:{label:'Image',desc:'Upload, drop, or paste a picture',w:.30,h:.40,data:()=>({src:null,fit:'contain',title:''}),build:buildImage},
@@ -1709,6 +1710,13 @@ function buildSeats(w,body,tools,wel){
     side(a,true);side(b,false);
     if(!quiet){save();draw();}
   }
+  /* For a room set up the other way round. Moves the furniture itself, so clicking again swaps it back.
+     Mirror swaps left and right. Turn spins the room so the front is at the bottom; D.turned moves the Front of room label. */
+  function flip(turn){
+    D.items.forEach(it=>{it.x=1-it.x-it.w;if(turn)it.y=1-it.y-it.h;});
+    if(turn)D.turned=!D.turned;
+    save();draw();
+  }
   function seat(name,chairId,from){
     const m=seatMap();
     if(chairId){
@@ -1858,10 +1866,12 @@ function buildSeats(w,body,tools,wel){
         ...(cls?[h('button',{class:'btn',type:'button',onclick:()=>openClasses(cls.id)},'Edit class')]:[]),
         h('button',{class:'btn',type:'button',onclick:()=>openClasses(cls&&cls.id,true)},'+ Add a class'),
         h('button',{class:'btn'+(D.initials?' on':''),type:'button','aria-pressed':String(!!D.initials),onclick:()=>{D.initials=!D.initials;save();draw();}},D.initials?'Show names':'Show initials'),
+        ...(chairs.length?[h('button',{class:'btn',type:'button',title:'Swap left and right. Click again to swap back.',onclick:()=>flip(false)},'Mirror left-right'),
+          h('button',{class:'btn',type:'button',title:'Put the front of the room at the bottom. Click again to turn it back.',onclick:()=>flip(true)},'Turn front-to-back')]:[]),
         clearB);
       hint.textContent=!chairs.length?'':!cls?'Add a class first, then seat students.':pick?'Now click a chair for '+pick.name+'.':'Drag a name onto a chair, or click a name, then a chair. Double-click a seated name, or drag it back down here, to unseat it.';
     }
-    canvas.replaceChildren(h('div',{class:'seat-front'},'Front of room'),...D.items.map(it=>itemEl(it,m)));
+    canvas.replaceChildren(h('div',{class:'seat-front'+(D.turned?' turned':'')},'Front of room'),...D.items.map(it=>itemEl(it,m)));
     canvas.classList.toggle('multi',sel.size>1);
     if(step==='room'&&!D.items.length) canvas.append(quickStart());
     if(step==='seat'&&!chairs.length) canvas.append(h('div',{class:'seat-qs'},h('p',null,'There are no chairs yet.'),h('button',{class:'btn primary',type:'button',onclick:()=>setStep('room')},'Go to 1. Set up room')));
