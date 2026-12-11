@@ -288,6 +288,20 @@ button,input,select,textarea{font:inherit;color:inherit}
 .pk-here[hidden]{display:none}
 .pk-here .ph{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600}
 .pk-chips{display:flex;flex-wrap:wrap;gap:6px}
+.pk-nm{border:1px solid transparent;background:none;font:inherit;font-weight:600;color:inherit;padding:1px 6px;margin:0 -6px;border-radius:6px;cursor:grab;touch-action:none;text-align:left;overflow-wrap:anywhere;max-width:calc(100% + 12px)}
+.pk-nm:hover{border-color:var(--line)}
+.pk-nm.on{background:var(--accent-soft);border-color:var(--accent);text-decoration:underline;text-decoration-thickness:.1em}
+.pk-move{margin-top:6px;font-size:.6em}
+.pk-warn{margin:6px 0 0;font-size:.6em;font-weight:700}
+.pk-warn::before{content:'! ';}
+.pk-tip{white-space:nowrap}
+.pk-bot .btn[hidden]{display:none}
+.pk-norep.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:700}
+.pk-norep.on::before{content:'\2713  '}
+.chip.pk-first{border-color:var(--accent);background:var(--accent-soft);font-weight:700;text-decoration:underline}
+.pk-apart{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px}
+.pk-apart li{display:flex;gap:10px;align-items:center;font-weight:600}
+.pk-note{margin:0;color:var(--muted)}
 
 /* Popovers, modal, toasts */
 .pop{max-height:calc(100vh - 16px);overflow-y:auto;position:fixed;z-index:1000;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:10px;width:max-content;min-width:230px;max-width:min(340px,calc(100vw - 32px));display:flex;flex-direction:column;gap:8px}
@@ -514,7 +528,7 @@ const TYPES={
   timer:{label:'Timer',desc:'Countdown dial, silent unless you turn on the bell',w:.24,h:.52,data:()=>({dur:300}),build:buildTimer},
   steps:{label:'Task steps',desc:'Up to five steps to check off',w:.40,h:.50,data:()=>({title:'Steps',items:[{id:uid(),txt:'',done:false}]}),build:buildSteps},
   seats:{label:'Seating chart',desc:'Tables and chairs with names or initials',w:.96,h:.94,data:()=>({classId:S.classes[0]?S.classes[0].id:null,items:[],seats:{},initials:false,turned:false}),build:buildSeats},
-  picker:{label:'Names and groups',desc:'Pick a name, make partners or groups',w:.44,h:.44,data:()=>({classId:S.classes[0]?S.classes[0].id:null,mode:'one',size:3,used:[],result:null}),build:buildPicker},
+  picker:{label:'Names and groups',desc:'Pick a name, make partners or groups',w:.44,h:.44,data:()=>({classId:S.classes[0]?S.classes[0].id:null,mode:'one',size:3,used:[],result:null,noRepeat:false,seen:[],round:0,plan:null}),build:buildPicker},
   text:{label:'Text box',desc:'Instructions, questions, notes',w:.40,h:.36,data:()=>({html:'',fs:28}),build:buildText},
   image:{label:'Image',desc:'Upload, drop, or paste a picture',w:.30,h:.40,data:()=>({src:null,fit:'contain',title:''}),build:buildImage},
   agenda:{label:'Agenda',desc:'Today\'s plan; the first unchecked item is current',w:.22,h:.56,data:()=>({title:'Today',items:[]}),build:buildAgenda},
@@ -548,7 +562,7 @@ function normalize(D){
   if(!FONTS.some(m=>m[0]===D.font)) D.font='source';
   if(!Array.isArray(D.classes)) D.classes=[];
   if(!Array.isArray(D.templates)) D.templates=[];
-  D.classes.forEach(c=>{c.students=c.students||[];c.absent=c.absent||[];});
+  D.classes.forEach(c=>{c.students=c.students||[];c.absent=c.absent||[];c.apart=Array.isArray(c.apart)?c.apart.filter(p=>Array.isArray(p)&&p.length===2):[];});
   D.screens.forEach(s=>{s.widgets=(s.widgets||[]).filter(w=>TYPES[w.type]);});
   /* Saved fields win; any field a widget is missing (from an older version) gets its default. */
   const fill=w=>{w.data=Object.assign(TYPES[w.type].data(),w.data&&typeof w.data==='object'?w.data:{});};
@@ -1893,20 +1907,111 @@ function buildSeats(w,body,tools,wel){
 }
 
 /* ---------- Names, partners, groups ---------- */
+/* Grouping with rules. A pair of names is "bad" when the class keeps them apart (cost 1000) or, with
+   No repeats on, when they were already together this set of rounds (cost 1). Partners try an exact
+   search first, so speed-dating rounds can go on without repeats as long as new partners exist. */
+const pairKey=(a,b)=>a<b?a+'\n'+b:b+'\n'+a;
+function groupCost(groups,apart,seen){
+  let bad=0,rep=0;
+  groups.forEach(g=>{for(let i=0;i<g.length;i++)for(let j=i+1;j<g.length;j++){const k=pairKey(g[i],g[j]);if(apart.has(k))bad++;else if(seen.has(k))rep++;}});
+  return {bad,rep,cost:bad*1000+rep};
+}
+/* Exact pairing with no bad pairs; an odd one out joins a pair it fits. Null when none is found in budget. */
+function exactPairs(pool,isBad){
+  for(let tries=0;tries<25;tries++){
+    let steps=0;
+    const solve=left=>{
+      if(!left.length)return [];
+      if(++steps>4000)throw 0;
+      /* The person with the fewest possible partners goes first, which keeps late rounds solvable. */
+      let a=null,opts=null;
+      for(const x of left){const o=left.filter(y=>y!==x&&!isBad(x,y));if(!opts||o.length<opts.length){a=x;opts=o;}if(!o.length)return null;}
+      for(const b of shuffle(opts)){const r=solve(left.filter(x=>x!==a&&x!==b));if(r){r.push([a,b]);return r;}}
+      return null;
+    };
+    try{
+      const p=shuffle(pool);
+      if(p.length%2===0){const r=solve(p);if(r)return shuffle(r);continue;}
+      for(const extra of p){
+        const r=solve(p.filter(x=>x!==extra));if(!r)continue;
+        const fit=shuffle(r).find(g=>!isBad(extra,g[0])&&!isBad(extra,g[1]));
+        if(fit){fit.push(extra);return shuffle(r);}
+      }
+    }catch(e){/* out of budget: try a new order */}
+  }
+  return null;
+}
+/* Best effort for any group sizes: random starts, then swaps that do not make things worse. */
+function looseGroups(pool,k,apart,seen){
+  let best=null;
+  for(let run=0;run<6;run++){
+    const g=Array.from({length:k},()=>[]);
+    shuffle(pool).forEach((s,i)=>g[i%k].push(s));
+    let cur=groupCost(g,apart,seen).cost;
+    for(let it=0;it<3000&&cur>0;it++){
+      const a=Math.floor(Math.random()*k),b=Math.floor(Math.random()*k);if(a===b)continue;
+      const i=Math.floor(Math.random()*g[a].length),j=Math.floor(Math.random()*g[b].length);
+      [g[a][i],g[b][j]]=[g[b][j],g[a][i]];
+      const c=groupCost(g,apart,seen).cost;
+      if(c<=cur)cur=c;else [g[a][i],g[b][j]]=[g[b][j],g[a][i]];
+    }
+    if(!best||cur<best.cost)best={g:g.map(x=>x.slice()),cost:cur};
+    if(cur===0)break;
+  }
+  return best.g;
+}
+/* Speed-dating rounds: the circle method turns one set of pairs into a full schedule where everyone meets
+   everyone once (n-1 rounds for n students). An odd class gets a stand-in, and whoever draws it joins a pair. */
+const BYE='\u0000';
+function roundRobin(pairs){
+  const m=pairs.length,n=2*m,c=new Array(n-1),p0=pairs[0][0];
+  c[0]=pairs[0][1];
+  pairs.slice(1).forEach(([a,b],i)=>{c[i+1]=a;c[n-2-i]=b;});
+  const rounds=[];
+  for(let r=0;r<n-1;r++){
+    const rd=[[p0,c[r]]];
+    for(let i=1;i<m;i++)rd.push([c[(r-i+n-1)%(n-1)],c[(r+i)%(n-1)]]);
+    rounds.push(rd);
+  }
+  return rounds;
+}
+/* A planned round as groups, or null if it breaks a rule. The stand-in's partner joins a pair that is new to them. */
+function planRound(rd,isBad){
+  if(rd.some(([a,b])=>a!==BYE&&b!==BYE&&isBad(a,b)))return null;
+  const g=rd.filter(p=>!p.includes(BYE)).map(p=>p.slice());
+  const odd=rd.find(p=>p.includes(BYE));
+  if(odd){
+    const x=odd[0]===BYE?odd[1]:odd[0];
+    const fit=shuffle(g).find(p=>!isBad(x,p[0])&&!isBad(x,p[1]));
+    if(!fit)return null;
+    fit.push(x);
+  }
+  return shuffle(g);
+}
 function buildPicker(w,body,tools,el){
   const D=w.data;
   const getClass=()=>S.classes.find(c=>c.id===D.classId)||null;
   const present=()=>{const c=getClass();return c?c.students.filter(s=>!c.absent.includes(s)):[];};
+  const apartSet=()=>{const c=getClass();return new Set(c?c.apart.map(p=>pairKey(p[0],p[1])):[]);};
+  /* With No repeats on, the groups on screen count as used once the next round is made, so drag changes count too. */
+  const commitRound=()=>{
+    if(!D.noRepeat||!Array.isArray(D.result))return;
+    const seen=new Set(D.seen);
+    D.result.forEach(g=>{for(let i=0;i<g.length;i++)for(let j=i+1;j<g.length;j++)seen.add(pairKey(g[i],g[j]));});
+    D.seen=[...seen];
+  };
+  const resetRounds=()=>{D.seen=[];D.round=0;D.plan=null;};
+  let chosen=null;   // a name tapped in the groups, waiting for a second tap to swap or move
   const sel=h('select',{class:'sel','aria-label':'Class'});
   sel.addEventListener('change',()=>{
     if(sel.value==='__edit'){const c=getClass();sel.value=c?c.id:'__edit';openClasses(c&&c.id);return;}
-    D.classId=sel.value;D.used=[];D.result=null;save();draw();
+    D.classId=sel.value;D.used=[];D.result=null;resetRounds();save();draw();
   });
   const seg=h('div',{class:'seg',role:'group','aria-label':'Mode'},
     [['one','Name'],['pairs','Partners'],['groups','Groups']].map(([k,l])=>
-      h('button',{type:'button','data-k':k,onclick:()=>{D.mode=k;D.result=null;save();draw();}},l)));
+      h('button',{type:'button','data-k':k,onclick:()=>{if(D.mode===k)return;D.mode=k;D.result=null;resetRounds();save();draw();}},l)));
   const sizeVal=h('b',null,String(D.size));
-  const step=d=>{D.size=clamp(D.size+d,2,10);D.result=null;save();draw();};
+  const step=d=>{commitRound();D.size=clamp(D.size+d,2,10);D.result=null;save();draw();};
   const sizeBox=h('div',{class:'size'},h('span',null,'Size'),
     h('button',{class:'chip',type:'button','aria-label':'Smaller groups',onclick:()=>step(-1)},'-'),sizeVal,
     h('button',{class:'chip',type:'button','aria-label':'Larger groups',onclick:()=>step(1)},'+'));
@@ -1914,10 +2019,17 @@ function buildPicker(w,body,tools,el){
   const go=h('button',{class:'btn primary big',type:'button'},'Pick a name');
   const info=h('span',{class:'pk-info'});
   const here=h('button',{class:'btn',type:'button'},'Who is here');
+  const apartB=h('button',{class:'btn',type:'button'},'Keep apart');
+  const noRep=h('button',{class:'btn pk-norep',type:'button',title:'Each round, students get partners they have not had yet'},'No repeats');
+  noRep.addEventListener('click',()=>{
+    D.noRepeat=!D.noRepeat;resetRounds();
+    if(D.noRepeat&&Array.isArray(D.result))D.round=1;
+    save();draw();
+  });
   const panel=h('div',{class:'pk-here',hidden:true});
   const editB=h('button',{class:'btn',type:'button',onclick:()=>{const c=getClass();openClasses(c&&c.id);}},'Edit class');
   const addB=h('button',{class:'btn',type:'button',onclick:()=>{const c=getClass();openClasses(c&&c.id,true);}},'+ Add a class');
-  body.append(h('div',{class:'pk-top'},sel,editB,addB,seg,sizeBox),out,h('div',{class:'pk-bot'},go,info,here),panel);
+  body.append(h('div',{class:'pk-top'},sel,editB,addB,seg,sizeBox),out,h('div',{class:'pk-bot'},go,info,noRep,apartB,here),panel);
 
   function pickOne(){
     const pool=present();if(!pool.length)return;
@@ -1934,19 +2046,98 @@ function buildPicker(w,body,tools,el){
       if(++i>14){clearInterval(iv);finish();}
     },75);
   }
-  function makeGroups(){
-    const pool=shuffle(present());const n=pool.length;if(!n)return;
+  function arrange(pool,apart,seen){
+    const n=pool.length;
+    const isBad=(a,b)=>{const k=pairKey(a,b);return apart.has(k)||seen.has(k);};
+    if(D.mode==='pairs'&&n>=2&&D.noRepeat){
+      /* Follow the saved schedule while it still fits who is here; otherwise make a new one. */
+      const key=pool.slice().sort().join('\n');
+      if(!D.plan||D.plan.key!==key){
+        const base=exactPairs(pool,isBad);
+        if(base){
+          const pr=base.map(g=>g.slice(0,2));
+          base.forEach(g=>{if(g.length===3)pr.push([g[2],BYE]);});
+          D.plan={key,rounds:roundRobin(pr)};
+        }else D.plan=null;
+      }
+      if(D.plan)for(let i=0;i<D.plan.rounds.length;i++){
+        const g=planRound(D.plan.rounds[i],isBad);
+        if(g){D.plan.rounds.splice(i,1);return g;}
+      }
+    }
+    if(D.mode==='pairs'&&n>=2){
+      const r=exactPairs(pool,isBad);
+      if(r)return r;
+    }
     const k=D.mode==='pairs'?Math.max(1,Math.floor(n/2)):Math.max(1,Math.ceil(n/D.size));
-    const g=Array.from({length:k},()=>[]);
-    pool.forEach((s,i)=>g[i%k].push(s));
+    return looseGroups(pool,k,apart,seen);
+  }
+  function makeGroups(){
+    const pool=present();if(!pool.length)return;
+    commitRound();chosen=null;
+    const apart=apartSet();
+    let g=arrange(pool,apart,new Set(D.noRepeat?D.seen:[]));
+    if(D.noRepeat){
+      /* Partners: when nobody new is left for someone, start a fresh set of rounds. Groups keep going with the fewest repeats. */
+      if(D.mode==='pairs'&&D.seen.length&&groupCost(g,apart,new Set(D.seen)).rep>0){
+        resetRounds();g=arrange(pool,apart,new Set());
+        toast('Not everyone has a new partner left. Starting a fresh set of rounds.');
+      }
+      D.round=(D.round||0)+1;
+    }
     D.result=g;save();draw();
+    if(groupCost(g,apart,new Set()).bad)toast('Some students on the Keep apart list had to be put together. Drag a name to fix it.');
   }
   go.addEventListener('click',()=>{D.mode==='one'?pickOne():makeGroups();});
+
+  /* Moving names by hand: drag a name onto another name to swap, or onto a card to move it there.
+     Or tap a name, then tap another name (swap) or a card's Move here button. */
+  function place(name,toName,toGroup){
+    const g=D.result;if(!Array.isArray(g))return;
+    const from=g.findIndex(x=>x.includes(name));if(from<0)return;
+    if(toName!=null&&toName!==name){
+      const to=g.findIndex(x=>x.includes(toName));if(to<0)return;
+      g[from][g[from].indexOf(name)]=toName;g[to][g[to].indexOf(toName)]=name;
+    }else if(toGroup!=null&&toGroup!==from&&g[toGroup]){
+      g[from].splice(g[from].indexOf(name),1);g[toGroup].push(name);
+      D.result=g.filter(x=>x.length);
+    }else return;
+    chosen=null;save();draw();
+  }
+  let dragged=false;
+  function nameDown(e,name){
+    if(e.button>0)return;
+    const sx=e.clientX,sy=e.clientY,pid=e.pointerId;let ghost=null;dragged=false;
+    const mv=ev=>{
+      if(ev.pointerId!==pid)return;
+      if(!ghost&&Math.hypot(ev.clientX-sx,ev.clientY-sy)<6)return;
+      if(!ghost){ghost=h('div',{class:'seat-ghost'},name);document.body.append(ghost);}
+      ev.preventDefault();
+      ghost.style.left=ev.clientX+'px';ghost.style.top=ev.clientY+'px';
+    };
+    const up=ev=>{
+      if(ev.pointerId!==pid)return;
+      window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);
+      if(!ghost)return;
+      ghost.remove();dragged=true;setTimeout(()=>{dragged=false;},0);
+      if(ev.type==='pointercancel')return;
+      const t=document.elementFromPoint(ev.clientX,ev.clientY);
+      const nm=t&&t.closest('.pk-nm'),card=t&&t.closest('.pk-card');
+      if(nm&&out.contains(nm))place(name,nm.dataset.name,null);
+      else if(card&&out.contains(card))place(name,null,+card.dataset.i);
+    };
+    window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
+  }
+  function nameClick(name){
+    if(dragged){dragged=false;return;}
+    if(chosen&&chosen!==name){place(chosen,name,null);return;}
+    chosen=chosen===name?null:name;draw();
+  }
 
   function openHere(){
     const c=getClass();if(!c)return;
     const done=h('button',{class:'btn primary',type:'button',onclick:()=>{
-      panel.hidden=true;D.used=D.used.filter(s=>!c.absent.includes(s));D.result=null;save();draw();
+      panel.hidden=true;D.used=D.used.filter(s=>!c.absent.includes(s));commitRound();D.result=null;save();draw();
     }},'Done');
     const chips=h('div',{class:'pk-chips'},c.students.map(s=>{
       const b=h('button',{class:'chip'+(c.absent.includes(s)?' off':''),type:'button','aria-pressed':String(!c.absent.includes(s))},s);
@@ -1963,6 +2154,33 @@ function buildPicker(w,body,tools,el){
   }
   here.addEventListener('click',openHere);
 
+  /* Keep apart: pairs of students who should not be in the same pair or group. Saved with the class. */
+  function openApart(){
+    const c=getClass();if(!c)return;
+    let first=null;
+    const render=()=>{
+      const done=h('button',{class:'btn primary',type:'button',onclick:()=>{panel.hidden=true;draw();}},'Done');
+      const chips=h('div',{class:'pk-chips'},c.students.map(s=>{
+        const b=h('button',{class:'chip'+(first===s?' pk-first':''),type:'button','aria-pressed':String(first===s)},s);
+        b.addEventListener('click',()=>{
+          if(!first||first===s){first=first===s?null:s;render();return;}
+          if(!c.apart.some(p=>pairKey(p[0],p[1])===pairKey(first,s)))c.apart.push([first,s]);
+          first=null;save();render();
+        });
+        return b;
+      }));
+      const list=c.apart.length?h('ul',{class:'pk-apart'},c.apart.map((p,i)=>h('li',null,
+        h('span',null,p[0]+' and '+p[1]),
+        h('button',{class:'lnk',type:'button','aria-label':'Remove '+p[0]+' and '+p[1],onclick:()=>{c.apart.splice(i,1);save();render();}},'Remove')))):
+        h('p',{class:'pk-note'},'No pairs yet.');
+      panel.replaceChildren(
+        h('div',{class:'ph'},h('span',null,first?'Now tap who '+first+' should be kept apart from.':'Keep apart: tap two names. They will not be put together.'),done),
+        chips,h('div',{class:'ph'},h('span',null,'Kept apart in '+(c.name||'this class'))),list);
+    };
+    render();panel.hidden=false;
+  }
+  apartB.addEventListener('click',openApart);
+
   function draw(){
     const cls=getClass();
     sel.replaceChildren(...S.classes.map(c=>h('option',{value:c.id},c.name||'Untitled class')),
@@ -1974,6 +2192,10 @@ function buildPicker(w,body,tools,el){
     const pool=present(),total=cls?cls.students.length:0;
     here.textContent='Who is here ('+pool.length+'/'+total+')';
     here.disabled=!cls;
+    apartB.hidden=D.mode==='one';apartB.disabled=!cls;
+    apartB.textContent='Keep apart'+(cls&&cls.apart.length?' ('+cls.apart.length+')':'');
+    noRep.hidden=D.mode==='one';
+    noRep.classList.toggle('on',!!D.noRepeat);noRep.setAttribute('aria-pressed',String(!!D.noRepeat));
     info.replaceChildren();
     if(!cls){
       out.replaceChildren(h('div',{class:'pk-empty'},h('span',null,'Add a class to get started.'),h('button',{class:'btn',type:'button',onclick:()=>openClasses()},'Add a class')));
@@ -1991,20 +2213,40 @@ function buildPicker(w,body,tools,el){
       if(D.used.length) info.append(' ',h('button',{class:'lnk',type:'button',onclick:()=>{D.used=[];D.result=null;save();draw();}},'Start over'));
       out.replaceChildren(typeof D.result==='string'?h('div',{class:'pk-name'},D.result):h('div',{class:'pk-hint'},'Press Pick a name.'));
     }else{
-      go.textContent=Array.isArray(D.result)?'Shuffle again':(D.mode==='pairs'?'Make partners':'Make groups');
+      const has=Array.isArray(D.result);
+      go.textContent=has?(D.noRepeat?'Next round':'Shuffle again'):(D.mode==='pairs'?'Make partners':'Make groups');
       info.append(D.mode==='pairs'?(pool.length%2?'Pairs, plus one trio':'Pairs'):Math.max(1,Math.ceil(pool.length/D.size))+' groups of up to '+D.size);
-      if(Array.isArray(D.result)){
+      if(D.noRepeat&&D.round){
+        info.append('. Round '+D.round+(D.mode==='pairs'?', no repeat partners. ':', fewest repeats. '),
+          h('button',{class:'lnk',type:'button',onclick:()=>{resetRounds();if(Array.isArray(D.result))D.round=1;save();draw();}},'Start over'));
+      }
+      if(has){
+        if(chosen&&!D.result.some(g=>g.includes(chosen)))chosen=null;
+        const apart=apartSet();
         out.replaceChildren(h('div',{class:'pk-grid'},D.result.map((g,i)=>{
-          const label=D.mode==='pairs'?(g.length===2?'Pair':g.length===3?'Trio':'Solo'):'Group';
-          return h('div',{class:'pk-card'},h('div',{class:'pk-ch'},label+' '+(i+1)),h('ul',null,g.map(n=>h('li',null,n))));
+          const label=D.mode==='pairs'?(g.length===2?'Pair':g.length===3?'Trio':g.length===1?'Solo':'Group'):'Group';
+          const clash=[];
+          for(let a=0;a<g.length;a++)for(let b=a+1;b<g.length;b++)if(apart.has(pairKey(g[a],g[b])))clash.push(g[a]+' and '+g[b]);
+          const card=h('div',{class:'pk-card','data-i':String(i)},
+            h('div',{class:'pk-ch'},label+' '+(i+1)),
+            h('ul',null,g.map(n=>{
+              const b=h('button',{class:'pk-nm'+(chosen===n?' on':''),type:'button','data-name':n,'aria-pressed':String(chosen===n)},n);
+              b.addEventListener('pointerdown',e=>nameDown(e,n));
+              b.addEventListener('click',()=>nameClick(n));
+              return h('li',null,b);
+            })));
+          if(chosen&&!g.includes(chosen))card.append(h('button',{class:'chip pk-move',type:'button',onclick:()=>place(chosen,null,i)},'Move '+chosen+' here'));
+          if(clash.length)card.append(h('p',{class:'pk-warn'},'Keep apart: '+clash.join(', ')));
+          return card;
         })));
+        if(!D.noRepeat||!D.round)info.append(' ',h('span',{class:'pk-tip'},chosen?'Tap a name to swap with '+chosen+'.':'Drag names to change groups.'));
       }else{
         out.replaceChildren(h('div',{class:'pk-hint'},'Press '+go.textContent+'.'));
       }
     }
   }
   classHooks.push(()=>{
-    if(!getClass()){D.classId=S.classes[0]?S.classes[0].id:null;D.result=null;D.used=[];}
+    if(!getClass()){D.classId=S.classes[0]?S.classes[0].id:null;D.result=null;D.used=[];resetRounds();}
     const c=getClass();if(c)D.used=D.used.filter(s=>c.students.includes(s));
     draw();
   });
@@ -2170,7 +2412,7 @@ function openClasses(focusId,startNew){
   back.addEventListener('pointerdown',e=>{if(e.target===back)close();});
   const countText=c=>c.students.length+(c.students.length===1?' student':' students');
   function addClass(){
-    const c={id:uid(),name:'',students:[],absent:[]};
+    const c={id:uid(),name:'',students:[],absent:[],apart:[]};
     S.classes.push(c);selId=c.id;pasting=false;classesChanged();render();
     setTimeout(()=>{const n=$('#clName',box);if(n)n.focus();},0);
   }
@@ -2213,7 +2455,7 @@ function openClasses(focusId,startNew){
       const roster=h('ol',{class:'cl-roster'},cls.students.map((n,i)=>{
         const rm=h('button',{class:'ag-rm',type:'button',title:'Remove '+n,'aria-label':'Remove '+n},'×');
         rm.addEventListener('click',()=>{
-          cls.students.splice(i,1);cls.absent=cls.absent.filter(x=>x!==n);classesChanged();render();
+          cls.students.splice(i,1);cls.absent=cls.absent.filter(x=>x!==n);cls.apart=cls.apart.filter(p=>!p.includes(n));classesChanged();render();
         });
         return h('li',null,h('span',{class:'cl-n'},(i+1)+'.'),h('span',{class:'cl-nm'},n),rm);
       }));

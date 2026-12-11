@@ -47,6 +47,8 @@ Grep `index.html` for an em dash before committing; the count must be 0.
 
 **Seating chart.** Furniture (`D.items`, tables and chairs placed by fraction of the canvas) is shared by every class. Assignments are per class: `D.seats[classId] = {chairId: name}`. Two steps: set up room, then seat students.
 
+**Names and groups.** Keep-apart pairs live on the class (`c.apart`, pairs of names). With No repeats on, the groups on screen are added to `D.seen` when the next round is made (so hand edits count), and partners follow a round-robin schedule in `D.plan` (circle method, `roundRobin`) so even classes get n-1 rounds with no repeats; `exactPairs` and `looseGroups` are the fallbacks.
+
 **Importing names.** `namesFromFile` dispatches by file type: CSV and Excel go to `namesFromRows` (header-aware: First, Last, Preferred, or Name columns); PDFs are read for their text layer, falling back to OCR for scanned pages; images go to OCR. Plain text goes to `namesFromText`, which reads each line with `nameFromLine`. Results always land in an editable review box; `formatNames` handles the full, initial, and first-only formats. Names are matched as plain strings, so renaming a student in a class list drops their seat.
 
 **Backups** include kept PDFs as base64 in `files`. `downloadBackup` copies `S` before reading files, so an import right after cannot change the backup. Files that no widget or template points to are deleted at startup.
