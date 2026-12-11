@@ -40,19 +40,18 @@ async function serveLibs(context) {
   });
 }
 
-// Opens the app, optionally seeded with saved state. The seed is written only when nothing is saved yet,
-// so a reload keeps the app's later changes. (A sessionStorage flag was used before; under heavy load it
-// was occasionally missing on reload, and the seed overwrote kept work.)
+// Opens the app, optionally seeded with saved state, written only when nothing is saved yet.
 async function openApp(page, state) {
   await serveLibs(page.context());
-  if (state) {
-    await page.addInitScript(([key, s]) => {
-      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(s));
-    }, [KEY, state]);
-  }
+  // The seed runs on the first load only. Left in place, it could run again on a reload, where localStorage
+  // read this early sometimes comes back empty in Chromium, and the seed then wrote over the app's saved work.
+  const seed = state && await page.addInitScript(([key, s]) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(s));
+  }, [KEY, state]);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(APP);
+  if (seed) await seed.dispose();
   return errors;
 }
 

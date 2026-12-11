@@ -25,7 +25,8 @@ test('a timer with Bell on rings on time even while another screen is showing', 
 });
 
 test('closing an older tab does not overwrite newer work from another tab', async ({ context }) => {
-  const tab1 = await context.newPage(); await openApp(tab1);
+  // Let tab 1 finish its first save, or it lands after tab 2's edit and tab 2 adopts it as newer.
+  const tab1 = await context.newPage(); await openApp(tab1); await settle(tab1);
   const tab2 = await context.newPage(); await tab2.goto(APP);
   await tab2.fill('#brand', 'Room 204'); await tab2.press('#brand', 'Enter'); await settle(tab2);
   await expect(tab1.locator('#brand')).toHaveValue('Room 204');
